@@ -97,6 +97,9 @@ public:
    float m_rumbleSlingshot = 1.0f;      // slingshot hit
    float m_rumbleDrain = 1.0f;          // ball lost (drain)
    float m_rumbleFlipperButton = 0.0f;  // extra buzz on flipper button press (off by default)
+   float m_rumbleNudge = 1.0f;          // nudging the table
+   void RumbleNudge(const float jolt);  // jolt = magnitude of the table velocity change
+   DWORD m_lastNudgeRumbleTime = 0;
    // Scale for DOF-driven rumble (0..3, 1 = full). Stored per table, pushed to the
    // shared rumble channel so the DOF GamepadRumble controller can honor it.
    float m_dofRumbleScale = 1.0f;

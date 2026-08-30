@@ -2740,6 +2740,13 @@ void LiveUI::UpdateRumbleOptionsModal()
          g_pvp->m_settings.SaveValue(Settings::Player, "RumbleDrain"s, v);
       }
 
+      v = pi.m_rumbleNudge;
+      if (ImGui::SliderFloat("Nudge", &v, 0.0f, 3.0f, "%.2f"))
+      {
+         pi.m_rumbleNudge = v;
+         g_pvp->m_settings.SaveValue(Settings::Player, "RumbleNudge"s, v);
+      }
+
       ImGui::Separator();
       v = pi.m_rumbleFlipperButton;
       if (ImGui::SliderFloat("Flipper button buzz", &v, 0.0f, 3.0f, "%.2f"))

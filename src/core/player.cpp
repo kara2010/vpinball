@@ -3083,6 +3083,9 @@ void Player::UpdatePhysics()
       if (m_pininput.m_enable_nudge_filter)
          FilterNudge();
 
+      // Controller rumble when the table is nudged, proportional to the jolt.
+      m_pininput.RumbleNudge(Vertex2D(m_tableVelDelta.x, m_tableVelDelta.y).Length());
+
       for (size_t i = 0; i < m_vmover.size(); i++)
          m_vmover[i]->UpdateVelocities();      // always on integral physics frame boundary (spinner, gate, flipper, plunger, ball)
 

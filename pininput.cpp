@@ -890,6 +890,7 @@ void PinInput::LoadRumbleSettings()
    m_rumbleSlingshot      = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleSlingshot"s, 1.0f);
    m_rumbleDrain          = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleDrain"s, 1.0f);
    m_rumbleFlipperButton  = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleFlipperButton"s, 0.0f);
+   m_rumbleNudge          = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleNudge"s, 1.0f);
    // Table settings override the global value, so this is adjustable per table.
    const Settings& s = (g_pplayer != nullptr && g_pplayer->m_ptable != nullptr) ? g_pplayer->m_ptable->m_settings : g_pvp->m_settings;
    m_dofRumbleScale = s.LoadValueWithDefault(Settings::Player, "RumbleDOFScale"s, 1.0f);
@@ -933,6 +934,22 @@ void PinInput::RumbleFlipperContact(const float normalImpactSpeed)
    // The shared-memory combiner keeps concurrent DOF effects from being
    // stomped - per-motor max wins - so a strong low-frequency kick is safe.
    PlayRumble(impact * 0.8f * m_rumbleFlipperContact, impact * m_rumbleFlipperContact, 120);
+}
+
+// Nudging the table. The jolt is the magnitude of the change in table velocity,
+// which is in the same units as ball velocity (it is subtracted from it), so a
+// firm nudge is in the order of a few units. Repeated calls are rate limited,
+// otherwise the spring/damper oscillation after a nudge would machine-gun the
+// motors instead of producing one distinct shake.
+void PinInput::RumbleNudge(const float jolt)
+{
+   if (m_rumbleNudge <= 0.f) return;
+   if (jolt < 0.10f) return; // ignore the constant micro movement of the table
+   const DWORD now = timeGetTime();
+   if (now - m_lastNudgeRumbleTime < 100) return;
+   m_lastNudgeRumbleTime = now;
+   const float impact = clamp(jolt * 0.25f, 0.1f, 1.0f); // ~4 units => full
+   PlayRumble(impact * m_rumbleNudge, impact * 0.5f * m_rumbleNudge, 80);
 }
 
 void PinInput::RumbleBumper()
