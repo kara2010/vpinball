@@ -410,6 +410,68 @@ const DIDEVICEOBJECTDATA *PinInput::GetTail(/*const U32 curr_sim_msec*/)
 // End of Direct Input specific code
 //
 
+#if defined(_WIN32) && defined(ENABLE_XINPUT)
+// Shared rumble channel so VPX and an external system (e.g. the DOF GamepadRumble
+// controller) combine their vibration instead of overwriting each other on the
+// single XInput channel. Layout (16 bytes): [0]u32 vpxTick [4]u16 vpxL [6]u16 vpxR
+//                                            [8]u32 dofTick [12]u16 dofL [14]u16 dofR
+// Each side writes its own slot and sends max(own, other) to XInput.
+// Extended layout: [16]u16 dofScalePercent (1..300, 0 = unset/default 100)
+static volatile unsigned char* g_rumbleShare = nullptr;
+static void EnsureRumbleShare()
+{
+   if (g_rumbleShare == nullptr) {
+      const HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 64, L"Local\\VPXDOFRumbleShare");
+      if (h != nullptr)
+         g_rumbleShare = (volatile unsigned char*)MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, 64);
+   }
+}
+static void PublishDofRumbleScale(const float scale)
+{
+   EnsureRumbleShare();
+   if (g_rumbleShare != nullptr) {
+      int pct = (int)(scale * 100.f + 0.5f);
+      if (pct < 1) pct = 1;      // 1 = effectively muted; 0 means "unset" for the reader
+      if (pct > 300) pct = 300;
+      *(volatile WORD*)(g_rumbleShare + 16) = (WORD)pct;
+   }
+}
+
+// [18]u16 sustainMs, [20]u16 sustainFadeMs, [22]u16 sustainLevel+1
+// (0 in any slot means "not set", so DOF keeps its own config value)
+static void PublishDofSustain(const int sustainMs, const int fadeMs, const int level)
+{
+   EnsureRumbleShare();
+   if (g_rumbleShare != nullptr) {
+      *(volatile WORD*)(g_rumbleShare + 18) = (WORD)clamp(sustainMs, 1, 60000);
+      *(volatile WORD*)(g_rumbleShare + 20) = (WORD)clamp(fadeMs, 1, 60000);
+      *(volatile WORD*)(g_rumbleShare + 22) = (WORD)(clamp(level, 0, 100) + 1);
+   }
+}
+static void SetXInputRumbleCombined(const int userIndex, const WORD left, const WORD right)
+{
+   EnsureRumbleShare();
+   WORD cl = left, cr = right;
+   if (g_rumbleShare != nullptr) {
+      const DWORD now = timeGetTime();
+      *(volatile DWORD*)(g_rumbleShare + 0) = now;
+      *(volatile WORD*)(g_rumbleShare + 4) = left;
+      *(volatile WORD*)(g_rumbleShare + 6) = right;
+      const DWORD dofTick = *(volatile DWORD*)(g_rumbleShare + 8);
+      if (now - dofTick <= 5000) { // ignore DOF value if stale (>5s)
+         const WORD dl = *(volatile WORD*)(g_rumbleShare + 12);
+         const WORD dr = *(volatile WORD*)(g_rumbleShare + 14);
+         if (dl > cl) cl = dl;
+         if (dr > cr) cr = dr;
+      }
+   }
+   XINPUT_VIBRATION vibration = {};
+   vibration.wLeftMotorSpeed = cl;
+   vibration.wRightMotorSpeed = cr;
+   XInputSetState(userIndex, &vibration);
+}
+#endif
+
 void PinInput::GetInputDeviceData(/*const U32 curr_time_msec*/)
 {
    DIDEVICEOBJECTDATA didod[INPUT_BUFFER_SIZE]; // Receives buffered data 
@@ -659,8 +721,7 @@ void PinInput::HandleInputXI(DIDEVICEOBJECTDATA *didod)
       const DWORD now = timeGetTime();
       if (m_rumbleOffTime <= now || m_rumbleOffTime - now > 65535) {
          m_rumbleRunning = false;
-         XINPUT_VIBRATION vibration = {};
-         XInputSetState(m_inputDeviceXI, &vibration);
+         SetXInputRumbleCombined(m_inputDeviceXI, 0, 0);
       }
    }
    int i = 0;
@@ -822,6 +883,76 @@ void PinInput::HandleInputIGC(DIDEVICEOBJECTDATA *didod)
 #endif
 }
 
+void PinInput::LoadRumbleSettings()
+{
+   m_rumbleFlipperContact = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleFlipperContact"s, 1.0f);
+   m_rumbleBumper         = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleBumper"s, 1.0f);
+   m_rumbleSlingshot      = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleSlingshot"s, 1.0f);
+   m_rumbleDrain          = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleDrain"s, 1.0f);
+   m_rumbleFlipperButton  = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleFlipperButton"s, 0.0f);
+   // Table settings override the global value, so this is adjustable per table.
+   const Settings& s = (g_pplayer != nullptr && g_pplayer->m_ptable != nullptr) ? g_pplayer->m_ptable->m_settings : g_pvp->m_settings;
+   m_dofRumbleScale = s.LoadValueWithDefault(Settings::Player, "RumbleDOFScale"s, 1.0f);
+   // Sustain settings are a global preference (how quickly continuous rumble
+   // should fade away), so they are read from the global settings.
+   m_dofSustainMs     = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleDOFSustainMs"s, 500);
+   m_dofSustainFadeMs = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleDOFSustainFadeMs"s, 800);
+   m_dofSustainLevel  = g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleDOFSustainLevel"s, 0);
+#if defined(_WIN32) && defined(ENABLE_XINPUT)
+   PublishDofRumbleScale(m_dofRumbleScale);
+   PublishDofSustain(m_dofSustainMs, m_dofSustainFadeMs, m_dofSustainLevel);
+#endif
+}
+
+void PinInput::SetDofSustain(const int sustainMs, const int fadeMs, const int level)
+{
+   m_dofSustainMs = clamp(sustainMs, 1, 5000);
+   m_dofSustainFadeMs = clamp(fadeMs, 1, 5000);
+   m_dofSustainLevel = clamp(level, 0, 100);
+#if defined(_WIN32) && defined(ENABLE_XINPUT)
+   PublishDofSustain(m_dofSustainMs, m_dofSustainFadeMs, m_dofSustainLevel);
+#endif
+}
+
+void PinInput::SetDofRumbleScale(const float scale)
+{
+   m_dofRumbleScale = clamp(scale, 0.f, 3.f);
+#if defined(_WIN32) && defined(ENABLE_XINPUT)
+   PublishDofRumbleScale(m_dofRumbleScale);
+#endif
+}
+
+// Ball hitting the flipper. normalImpactSpeed is the ball's normal speed at impact (VP units);
+// typical hard hits are around 5..20. We map that to a rumble intensity and scale by the user strength.
+void PinInput::RumbleFlipperContact(const float normalImpactSpeed)
+{
+   if (m_rumbleFlipperContact <= 0.f) return;
+   const float impact = clamp(fabsf(normalImpactSpeed) * 0.06f, 0.05f, 1.0f); // ~17 units => full
+   // Both motors: the high-frequency motor alone is too subtle for short
+   // pulses on many pads (measured: full-scale 90ms bursts go unnoticed).
+   // The shared-memory combiner keeps concurrent DOF effects from being
+   // stomped - per-motor max wins - so a strong low-frequency kick is safe.
+   PlayRumble(impact * 0.8f * m_rumbleFlipperContact, impact * m_rumbleFlipperContact, 120);
+}
+
+void PinInput::RumbleBumper()
+{
+   if (m_rumbleBumper <= 0.f) return;
+   PlayRumble(0.6f * m_rumbleBumper, 0.35f * m_rumbleBumper, 120);
+}
+
+void PinInput::RumbleSlingshot()
+{
+   if (m_rumbleSlingshot <= 0.f) return;
+   PlayRumble(0.5f * m_rumbleSlingshot, 0.3f * m_rumbleSlingshot, 110);
+}
+
+void PinInput::RumbleDrain()
+{
+   if (m_rumbleDrain <= 0.f) return;
+   PlayRumble(0.9f * m_rumbleDrain, 0.5f * m_rumbleDrain, 260);
+}
+
 void PinInput::PlayRumble(const float lowFrequencySpeed, const float highFrequencySpeed, const int ms_duration)
 {
    if (m_rumbleMode == 0) return;
@@ -832,14 +963,13 @@ void PinInput::PlayRumble(const float lowFrequencySpeed, const float highFrequen
       if (m_inputDeviceXI >= 0) {
          m_rumbleOffTime = ms_duration + timeGetTime();
          m_rumbleRunning = true;
-         XINPUT_VIBRATION vibration = {};
          // On both PS4 and X360:
          // The left motor is the low - frequency rumble motor. (explosions, etc)
          // The right motor is the high - frequency rumble motor. (subtle stuff)
          // The two motors are not the same, and they create different vibration effects.
-         vibration.wLeftMotorSpeed = (WORD)(saturate(lowFrequencySpeed) * 65535.f);
-         vibration.wRightMotorSpeed = (WORD)(saturate(highFrequencySpeed) * 65535.f);
-         XInputSetState(m_inputDeviceXI, &vibration);
+         const WORD left = (WORD)(saturate(lowFrequencySpeed) * 65535.f);
+         const WORD right = (WORD)(saturate(highFrequencySpeed) * 65535.f);
+         SetXInputRumbleCombined(m_inputDeviceXI, left, right);
       }
 #endif
       break;
@@ -981,6 +1111,8 @@ void PinInput::Init(const HWND hwnd)
 
    m_rumbleMode = (m_inputApi > 0) ? g_pvp->m_settings.LoadValueWithDefault(Settings::Player, "RumbleMode"s, 3) : 0;
 
+   LoadRumbleSettings();
+
 #ifdef _WIN32
    if (m_inputApi == 0) {
 #ifdef USE_DINPUT8
@@ -1102,9 +1234,12 @@ void PinInput::FireKeyEvent(const int dispid, int keycode)
          g_pplayer->m_pBCTarget = nullptr;
       }
 
-      if ((keycode == g_pplayer->m_rgKeys[eLeftFlipperKey] || keycode == g_pplayer->m_rgKeys[eRightFlipperKey] || keycode == g_pplayer->m_rgKeys[eStagedLeftFlipperKey] || keycode == g_pplayer->m_rgKeys[eStagedRightFlipperKey])
+      // Optional buzz on flipper button press (off by default; the realistic feedback is the
+      // ball-on-flipper contact rumble triggered from HitFlipper::Collide).
+      if (m_rumbleFlipperButton > 0.f
+          && (keycode == g_pplayer->m_rgKeys[eLeftFlipperKey] || keycode == g_pplayer->m_rgKeys[eRightFlipperKey] || keycode == g_pplayer->m_rgKeys[eStagedLeftFlipperKey] || keycode == g_pplayer->m_rgKeys[eStagedRightFlipperKey])
           && dispid == DISPID_GameEvents_KeyDown)
-         g_pplayer->m_pininput.PlayRumble(0.f, 0.2f, 150);
+         g_pplayer->m_pininput.PlayRumble(0.f, 0.2f * m_rumbleFlipperButton, 150);
 
       // Mixer volume only
       m_mixerKeyDown = (keycode == g_pplayer->m_rgKeys[eVolumeDown] && dispid == DISPID_GameEvents_KeyDown);

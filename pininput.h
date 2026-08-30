@@ -91,6 +91,31 @@ public:
    // Speed: 0..1
    void PlayRumble(const float lowFrequencySpeed, const float highFrequencySpeed, const int ms_duration);
 
+   // Per-event rumble strengths (0 = off, 1 = default feel, higher = stronger). Live-adjustable via LiveUI.
+   float m_rumbleFlipperContact = 1.0f; // ball hitting the flipper (scaled by impact speed)
+   float m_rumbleBumper = 1.0f;         // pop bumper hit
+   float m_rumbleSlingshot = 1.0f;      // slingshot hit
+   float m_rumbleDrain = 1.0f;          // ball lost (drain)
+   float m_rumbleFlipperButton = 0.0f;  // extra buzz on flipper button press (off by default)
+   // Scale for DOF-driven rumble (0..3, 1 = full). Stored per table, pushed to the
+   // shared rumble channel so the DOF GamepadRumble controller can honor it.
+   float m_dofRumbleScale = 1.0f;
+   void SetDofRumbleScale(const float scale);
+   // Sustained-output fade for DOF rumble: anything that stays on longer than
+   // m_dofSustainMs is faded over m_dofSustainFadeMs down to m_dofSustainLevel
+   // percent (0 = continuous effects go silent). Global, not per table, and
+   // pushed to the DOF GamepadRumble controller through the shared channel.
+   int m_dofSustainMs = 500;
+   int m_dofSustainFadeMs = 800;
+   int m_dofSustainLevel = 0;
+   void SetDofSustain(const int sustainMs, const int fadeMs, const int level);
+   void LoadRumbleSettings();
+   // Semantic rumble triggers used by the physics/parts code (apply per-event strength internally).
+   void RumbleFlipperContact(const float normalImpactSpeed);
+   void RumbleBumper();
+   void RumbleSlingshot();
+   void RumbleDrain();
+
    int GetNextKey();
 
    void GetInputDeviceData(/*const U32 curr_time_msec*/);

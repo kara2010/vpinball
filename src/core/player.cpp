@@ -2080,6 +2080,11 @@ void Player::DestroyBall(Ball *pball)
       m_pactiveballDebug = m_vball.front();
    if (activeball && !m_vball.empty())
       m_pactiveball = m_vball.front();
+
+   // Controller rumble on ball loss (drain). Skip the table startup phase to avoid
+   // spurious thuds from balls that are created and destroyed during initialization.
+   if (m_time_msec > 1000)
+      m_pininput.RumbleDrain();
 }
 
 

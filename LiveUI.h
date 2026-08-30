@@ -72,6 +72,7 @@ private:
    // Popups & Modals
    void UpdateMainSplashModal();
    void UpdateAudioOptionsModal();
+   void UpdateRumbleOptionsModal();
    void UpdateVideoOptionsModal();
    void UpdateAnaglyphCalibrationModal();
    void UpdateRendererInspectionModal();

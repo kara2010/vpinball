@@ -42,6 +42,7 @@
 #define ID_MODAL_SPLASH "In Game UI"
 #define ID_VIDEO_SETTINGS "Video Options"
 #define ID_AUDIO_SETTINGS "Audio Options"
+#define ID_RUMBLE_SETTINGS "Rumble / Haptics"
 #define ID_RENDERER_INSPECTION "Renderer Inspection"
 #define ID_BAM_SETTINGS "Headtracking Settings"
 #define ID_ANAGLYPH_CALIBRATION "Anaglyph Calibration"
@@ -1949,6 +1950,7 @@ void LiveUI::UpdateMainUI()
 
    bool popup_video_settings = false;
    bool popup_audio_settings = false;
+   bool popup_rumble_settings = false;
 
    bool showFullUI = true;
    showFullUI &= !m_ShowSplashModal;
@@ -1982,6 +1984,8 @@ void LiveUI::UpdateMainUI()
                popup_audio_settings = true;
             if (ImGui::MenuItem("Video Options"))
                popup_video_settings = true;
+            if (ImGui::MenuItem("Rumble / Haptics"))
+               popup_rumble_settings = true;
             ImGui::EndMenu();
          }
          m_menubar_height = ImGui::GetWindowSize().y;
@@ -2083,6 +2087,11 @@ void LiveUI::UpdateMainUI()
       ImGui::OpenPopup(ID_AUDIO_SETTINGS);
    if (ImGui::IsPopupOpen(ID_AUDIO_SETTINGS))
       UpdateAudioOptionsModal();
+
+   if (popup_rumble_settings)
+      ImGui::OpenPopup(ID_RUMBLE_SETTINGS);
+   if (ImGui::IsPopupOpen(ID_RUMBLE_SETTINGS))
+      UpdateRumbleOptionsModal();
 
    if (m_RendererInspection)
       UpdateRendererInspectionModal();
@@ -2687,6 +2696,101 @@ void LiveUI::UpdateAudioOptionsModal()
          g_pvp->m_settings.SaveValue(Settings::Player, "SoundVolume"s, volume);
          m_player->m_SoundVolume = volume;
       }
+
+      ImGui::EndPopup();
+   }
+}
+
+void LiveUI::UpdateRumbleOptionsModal()
+{
+   bool p_open = true;
+   if (ImGui::BeginPopupModal(ID_RUMBLE_SETTINGS, &p_open, ImGuiWindowFlags_AlwaysAutoResize))
+   {
+      PinInput &pi = m_player->m_pininput;
+      ImGui::TextUnformatted("Controller rumble strength per event.");
+      ImGui::TextUnformatted("0 = off, 1 = default, higher = stronger.");
+      ImGui::Separator();
+
+      // Each slider updates the live value immediately (feel it while playing) and persists to settings.
+      float v = pi.m_rumbleFlipperContact;
+      if (ImGui::SliderFloat("Flipper (ball contact)", &v, 0.0f, 3.0f, "%.2f"))
+      {
+         pi.m_rumbleFlipperContact = v;
+         g_pvp->m_settings.SaveValue(Settings::Player, "RumbleFlipperContact"s, v);
+      }
+
+      v = pi.m_rumbleBumper;
+      if (ImGui::SliderFloat("Bumper", &v, 0.0f, 3.0f, "%.2f"))
+      {
+         pi.m_rumbleBumper = v;
+         g_pvp->m_settings.SaveValue(Settings::Player, "RumbleBumper"s, v);
+      }
+
+      v = pi.m_rumbleSlingshot;
+      if (ImGui::SliderFloat("Slingshot", &v, 0.0f, 3.0f, "%.2f"))
+      {
+         pi.m_rumbleSlingshot = v;
+         g_pvp->m_settings.SaveValue(Settings::Player, "RumbleSlingshot"s, v);
+      }
+
+      v = pi.m_rumbleDrain;
+      if (ImGui::SliderFloat("Ball drain", &v, 0.0f, 3.0f, "%.2f"))
+      {
+         pi.m_rumbleDrain = v;
+         g_pvp->m_settings.SaveValue(Settings::Player, "RumbleDrain"s, v);
+      }
+
+      ImGui::Separator();
+      v = pi.m_rumbleFlipperButton;
+      if (ImGui::SliderFloat("Flipper button buzz", &v, 0.0f, 3.0f, "%.2f"))
+      {
+         pi.m_rumbleFlipperButton = v;
+         g_pvp->m_settings.SaveValue(Settings::Player, "RumbleFlipperButton"s, v);
+      }
+      ImGui::TextUnformatted("(button buzz fires on key press, not ball contact)");
+
+      ImGui::Separator();
+      // DOF-driven rumble (shaker/knocker/gear etc. via the DOF GamepadRumble
+      // controller). Saved per table, so busy tables (e.g. constant gear motors)
+      // can be turned down without affecting others.
+      v = pi.m_dofRumbleScale;
+      if (ImGui::SliderFloat("DOF rumble (this table)", &v, 0.0f, 3.0f, "%.2f"))
+      {
+         pi.SetDofRumbleScale(v);
+         if (m_live_table != nullptr)
+            m_live_table->m_settings.SaveValue(Settings::Player, "RumbleDOFScale"s, v, true);
+         if (m_table != nullptr)
+            m_table->m_settings.SaveValue(Settings::Player, "RumbleDOFScale"s, v, true);
+      }
+      ImGui::TextUnformatted("(game-event rumble: shaker, knocker, motors, ...)");
+
+      // Fade-out for continuously running DOF effects (e.g. gear motors that stay
+      // on for as long as they run). Global preference, applies to every table.
+      ImGui::Separator();
+      ImGui::TextUnformatted("Continuous rumble fade (all tables)");
+      int iv = pi.m_dofSustainMs;
+      if (ImGui::SliderInt("Full power for (ms)", &iv, 0, 3000))
+      {
+         pi.SetDofSustain(iv, pi.m_dofSustainFadeMs, pi.m_dofSustainLevel);
+         g_pvp->m_settings.SaveValue(Settings::Player, "RumbleDOFSustainMs"s, pi.m_dofSustainMs);
+      }
+      iv = pi.m_dofSustainFadeMs;
+      if (ImGui::SliderInt("Fade out over (ms)", &iv, 1, 3000))
+      {
+         pi.SetDofSustain(pi.m_dofSustainMs, iv, pi.m_dofSustainLevel);
+         g_pvp->m_settings.SaveValue(Settings::Player, "RumbleDOFSustainFadeMs"s, pi.m_dofSustainFadeMs);
+      }
+      iv = pi.m_dofSustainLevel;
+      if (ImGui::SliderInt("Fade down to (%)", &iv, 0, 100))
+      {
+         pi.SetDofSustain(pi.m_dofSustainMs, pi.m_dofSustainFadeMs, iv);
+         g_pvp->m_settings.SaveValue(Settings::Player, "RumbleDOFSustainLevel"s, pi.m_dofSustainLevel);
+      }
+      ImGui::TextUnformatted("(0% = motors go quiet after the initial kick)");
+
+      ImGui::Separator();
+      if (ImGui::Button("Test rumble"))
+         pi.PlayRumble(0.6f, 0.6f, 200);
 
       ImGui::EndPopup();
    }
